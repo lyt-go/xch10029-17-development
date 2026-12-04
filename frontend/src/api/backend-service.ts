@@ -68,3 +68,38 @@ export async function loadOverview(): Promise<OverviewResult> {
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
 }
+
+export async function exportPlanSegments(
+  id: number,
+  slot: string,
+): Promise<ActionResult> {
+  const response = await request(`/api/emergency_plan/${id}/export-segments`, {
+    method: 'POST',
+    body: JSON.stringify({ 巡查时段: slot }),
+  })
+  return await response.json()
+}
+
+export async function downloadPackage(id: number, team: string): Promise<ActionResult> {
+  const response = await request(`/api/patrol_package/${id}/download`, {
+    method: 'POST',
+    body: JSON.stringify({ 班组: team }),
+  })
+  return await response.json()
+}
+
+export async function readPackageFile(
+  id: number,
+): Promise<{ package: EntryRow; content: string }> {
+  const response = await request(`/api/patrol_package/${id}/file`)
+  if (!response.ok) throw new Error('方案包文件回读失败')
+  return await response.json()
+}
+
+export async function departSignoff(id: number, segment: string): Promise<ActionResult> {
+  const response = await request(`/api/package_signoff/${id}/depart`, {
+    method: 'POST',
+    body: JSON.stringify({ 分段编号: segment }),
+  })
+  return await response.json()
+}

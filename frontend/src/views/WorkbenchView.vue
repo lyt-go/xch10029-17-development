@@ -60,6 +60,42 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'emergency_plan'"
+              class="link"
+              type="button"
+              :data-testid="`action-${row.id}-导出路线分段`"
+              @click="exportSegments(row)"
+            >
+              导出路线分段
+            </button>
+            <template v-if="meta.key === 'patrol_package'">
+              <button
+                class="link"
+                type="button"
+                :data-testid="`action-${row.id}-下载签领`"
+                @click="claimPackage(row)"
+              >
+                下载签领
+              </button>
+              <button
+                class="link"
+                type="button"
+                :data-testid="`action-${row.id}-回读文件`"
+                @click="showPackageFile(row)"
+              >
+                回读文件
+              </button>
+            </template>
+            <button
+              v-if="meta.key === 'package_signoff'"
+              class="link"
+              type="button"
+              :data-testid="`action-${row.id}-出发确认`"
+              @click="confirmDeparture(row)"
+            >
+              出发确认
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -86,8 +122,19 @@
       </form>
     </div>
 
+    <div v-if="packageFile" class="modal-backdrop" data-testid="package-file-modal" @click.self="packageFile = null">
+      <div class="modal">
+        <h3>巡查方案包文件回读</h3>
+        <pre class="file-content" data-testid="package-file-content">{{ packageFile }}</pre>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="packageFile = null">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="infoMessage" class="info-text" data-testid="info-message">{{ infoMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -98,9 +145,13 @@ import { computed, onMounted, ref } from 'vue'
 
 import {
   createEntry,
+  departSignoff,
   downloadEntries,
+  downloadPackage,
+  exportPlanSegments,
   listEntries,
   moduleMeta,
+  readPackageFile,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
@@ -110,6 +161,8 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const infoMessage = ref('')
+const packageFile = ref<string | null>(null)
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
@@ -167,12 +220,69 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function exportSegments(row: EntryRow) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  const slot = window.prompt('请输入巡查时段（如 2026-12-04 08:00-12:00）', '')
+  if (slot === null) return
+  try {
+    const result = await exportPlanSegments(Number(row.id), slot)
+    if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '导出路线分段失败'
+  }
+}
+
+async function claimPackage(row: EntryRow) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  const team = window.prompt('请输入签领班组', '')
+  if (team === null) return
+  try {
+    const result = await downloadPackage(Number(row.id), team)
+    if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '下载签领失败'
+  }
+}
+
+async function showPackageFile(row: EntryRow) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    const result = await readPackageFile(Number(row.id))
+    packageFile.value = result.content
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '文件回读失败'
+  }
+}
+
+async function confirmDeparture(row: EntryRow) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  const segment = window.prompt('请输入出发的路线分段编号（如 RT-465）', '')
+  if (segment === null) return
+  try {
+    const result = await departSignoff(Number(row.id), segment)
+    if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '出发确认失败'
   }
 }
 

@@ -11,7 +11,15 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
+from app.schemas import (
+    ActionPayload,
+    ActionResult,
+    DepartPayload,
+    EntryPayload,
+    PackageDownloadPayload,
+    PageResult,
+    SegmentExportPayload,
+)
 from app.services import service_for
 from app.store import store
 
@@ -214,6 +222,77 @@ def warning_to_drill_to_education() -> dict[str, Any]:
     return {"total": len(chains), "chains": chains}
 
 
+@router.get("/cross/plan-package-signoff")
+def plan_package_signoff_chain() -> dict[str, Any]:
+    """应急方案 → 巡查方案包（导出列表）→ 签领单 → 派发记录，关联到同一个包。"""
+    all_plans = store.rows("emergency_plan")
+    all_packages = store.rows("patrol_package")
+    all_sheets = store.rows("package_signoff")
+    all_dispatches = store.rows("dispatch_record")
+
+    chains = []
+    for plan in all_plans:
+        plan_name = plan.get("方案名称", "")
+        packages = [p for p in all_packages if p.get("关联方案") == plan_name]
+        if not packages:
+            continue
+        chains.append({
+            "plan": plan,
+            "packages": [
+                {
+                    **package,
+                    "signoffs": [
+                        s for s in all_sheets if s.get("包编号") == package.get("包编号")
+                    ],
+                    "dispatches": [
+                        d for d in all_dispatches if d.get("包编号") == package.get("包编号")
+                    ],
+                }
+                for package in packages
+            ],
+        })
+    return {"total": len(chains), "chains": chains}
+
+
+# ═══════════════════════════════════════════════════════════════
+# 巡查方案包专用端点（必须在动态 /{module} 之前定义）
+# ═══════════════════════════════════════════════════════════════
+
+@router.post("/emergency_plan/{plan_id}/export-segments", response_model=ActionResult)
+def export_plan_segments(plan_id: int, payload: SegmentExportPayload) -> ActionResult:
+    """导出路线分段：由应急方案生成一份新的巡查方案包（邻点同名道路不进包）。"""
+    service = require_service("patrol_package")
+    package, message = service.generate_for_plan(
+        plan_id, payload.巡查时段, payload.生成人, payload.文件说明)
+    return ActionResult(ok=package is not None, message=message, entry=package)
+
+
+@router.post("/patrol_package/{package_id}/download", response_model=ActionResult)
+def download_patrol_package(package_id: int, payload: PackageDownloadPayload) -> ActionResult:
+    """外业队下载方案包：受理当前已获准路段的签领，生成巡查方案包签领单。"""
+    service = require_service("patrol_package")
+    sheet, message = service.download(package_id, payload.班组)
+    return ActionResult(ok=sheet is not None, message=message, entry=sheet)
+
+
+@router.get("/patrol_package/{package_id}/file")
+def read_package_file(package_id: int) -> dict[str, Any]:
+    """回读方案包文件：待核说明与各路段的通行资格、签领状态。"""
+    service = require_service("patrol_package")
+    result, message = service.file_content(package_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=message)
+    return result
+
+
+@router.post("/package_signoff/{sheet_id}/depart", response_model=ActionResult)
+def depart_signoff(sheet_id: int, payload: DepartPayload) -> ActionResult:
+    """出发确认：把签领的已获准路段办成本时段真实派发（一个时段一项有效派发）。"""
+    service = require_service("package_signoff")
+    dispatch, message = service.depart(sheet_id, payload.分段编号)
+    return ActionResult(ok=dispatch is not None, message=message, entry=dispatch)
+
+
 # ═══════════════════════════════════════════════════════════════
 # 通用 CRUD 端点（动态 /{module} 路由）
 # ═══════════════════════════════════════════════════════════════
@@ -292,4 +371,4 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
     entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
